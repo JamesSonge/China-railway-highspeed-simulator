@@ -1,0 +1,25 @@
+CR 模拟器 V2.0 · 通用站点包
+================================
+
+解压后 index.html 必须在站点根目录。
+包内文件：index.html / css / js / vendor / reference / download/CR-Simulator-2.0.apk
+
+GitHub Pages：
+1. 将全部文件推送/上传到仓库根目录。
+2. Settings → Pages → Source 选 Deploy from a branch。
+3. 分支选 main，目录选 /(root)，保存后等待发布。
+4. 访问 https://<用户名>.github.io/<仓库名>/
+
+宝塔面板：
+1. 网站 → 添加站点，PHP 选「纯静态」，根目录 /www/wwwroot/cr-sim。
+2. 文件 → 进入站点根目录 → 上传本 ZIP → 解压到当前目录。
+3. 确认 index.html 在根目录，访问 服务器IP/ 或 域名。
+4. 如使用 8080 端口，用「配置」替换 server 段为 nginx-片段.conf。
+
+Netlify：
+把 ZIP 或解压后的目录拖到 https://app.netlify.com/drop 即可。
+
+说明：
+- 本站点纯静态，无需 Node、npm、PHP、MySQL。
+- 单文件离线版仍可直接打开 CR模拟器_V2.0.html。
+- Android 安装包：download/CR-Simulator-2.0.apk

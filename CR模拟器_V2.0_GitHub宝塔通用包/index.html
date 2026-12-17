@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a1622">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" href="data:,"><title>CR 模拟器 V2.0 · 全路值乘</title>
+<link rel="stylesheet" href="css/ui.css">
+<script>
+/* 早期全局错误捕获：即使引导脚本中途抛错，也能在页面上看到原因 */
+(function(){
+  function show(msg){
+    var f=document.getElementById('fatal');
+    if(!f){ f=document.createElement('div'); f.id='fatal'; document.body.appendChild(f); }
+    f.className=''; f.textContent='运行出错：\n'+msg;
+    var l=document.getElementById('loading'); if(l) l.style.display='none';
+  }
+  addEventListener('error',function(e){ show((e.message||e)+'\n'+(e.filename||'')+':'+(e.lineno||'')); });
+  addEventListener('unhandledrejection',function(e){ show(String(e.reason)); });
+})();
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="scene"></canvas>
+  <div id="grade"></div>
+
+  <div id="hud">
+    <!-- 顶栏：线路 / 车次 / 时间 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">CR<span>SIM</span></div>
+        <div class="brand-text">
+          <div class="brand-title"><b id="lineName">京广高铁</b> <em id="lineSub">北京西 → 广州南</em></div>
+          <div class="brand-sub">CR SIMULATOR · V2.0 · FULL JOURNEY / 全路值乘仿真</div>
+        </div>
+      </div>
+      <div class="top-center">
+        <span class="chip" id="lineCode">JGG</span>
+        <span class="chip strong" id="trainNo">标杆</span>
+        <span class="chip dim" id="trainType">CR400AF · ATP 350</span>
+      </div>
+      <div class="top-meta">
+        <span class="meta-item" id="clock">--:--:--</span>
+        <span class="meta-item" id="timeName">晴日</span>
+        <span class="meta-item" id="wxChip">晴</span>
+        <span class="meta-item warn" id="vioChip">违规 0 / 10</span>
+        <span class="meta-item" id="fps">-- FPS</span>
+        <span class="rec"><i></i> REC</span>
+      </div>
+    </header>
+
+    <!-- 顶栏状态小字（独立于 topbar，沉浸模式下仍常驻）：
+         车速 / 天气 / 限速 / 信号灯 / 距下一站 / 距终点 -->
+    <div class="status-strip" id="statusStrip">
+      <span class="ss-item"><i>车速</i><b id="ssSpeed">0</b><u>km/h</u></span>
+      <span class="ss-item"><i>天气</i><b id="ssWeather">晴</b></span>
+      <span class="ss-item"><i>限速</i><b id="ssLimit">350</b><u>km/h</u></span>
+      <span class="ss-item"><i>信号</i><b id="ssSignal" data-l="L5">L5</b></span>
+      <span class="ss-item"><i>距下一站</i><b id="ssToNext">—</b><u>km</u></span>
+      <span class="ss-item"><i>距终点</i><b id="ssRemain">—</b><u>km</u></span>
+    </div>
+
+    <!-- 左：实时运行数据 -->
+    <aside class="panel left-panel">
+      <div class="panel-head"><span>实时运行数据</span><small>DRIVING DATA</small></div>
+      <div class="speed-block">
+        <div class="speed-value"><span id="speedVal">0</span><small>km/h</small></div>
+        <div class="speed-limit">限速 <b id="speedLimit">350</b> km/h · CTCS-3</div>
+        <div class="gauge"><div class="gauge-fill" id="gaugeFill"></div><div class="gauge-ticks"></div></div>
+      </div>
+      <div class="power-row">
+        <div class="power-item"><label>牵引 <span id="throttleVal">0%</span></label><div class="mini-bar"><i id="throttleBar" class="accent-cyan"></i></div></div>
+        <div class="power-item"><label>制动 <span id="brakeVal">0%</span></label><div class="mini-bar"><i id="brakeBar" class="accent-amber"></i></div></div>
+      </div>
+      <div class="data-grid" id="dataGrid"></div>
+      <div class="route-progress">
+        <div class="rp-title">全线进度 <span id="progressPct">0%</span></div>
+        <div class="rp-track">
+          <div class="rp-fill" id="rpFill"></div>
+          <div class="rp-train" id="rpTrain"></div>
+          <div class="rp-stops" id="rpStops"><i></i><i></i><i></i></div>
+        </div>
+        <div class="rp-labels" id="rpLabels"><span>北京西</span><span>武汉</span><span>广州南</span></div>
+      </div>
+    </aside>
+
+    <!-- 右：全线线路图 / 区段信息 / 监控 -->
+    <aside class="panel right-panel">
+      <!-- 右上角：信号机状态 / 引导进站 / 跨站 / 限速 / 天气 -->
+      <section class="signal-panel" id="signalPanel">
+        <div class="sp-head"><span>行车信号 · SIGNAL</span><b id="sigCode">L5</b></div>
+        <div class="sp-lamps">
+          <i data-l="L5" class="on"></i><i data-l="LU"></i><i data-l="U"></i><i data-l="L0"></i><i data-l="R"></i>
+        </div>
+        <div class="sp-text" id="sigText">绿灯 · 前方≥3闭塞分区空闲</div>
+        <div class="sp-grid">
+          <div><span>当前限速</span><b id="sigLimit">350</b></div>
+          <div><span>ATP 等级</span><b id="sigAtp">350</b></div>
+          <div><span>分段 ATP</span><b id="sigAtpSeg">—</b></div>
+          <div><span>引导进站</span><b id="sigGuide">—</b></div>
+          <div><span>跨站越行</span><b id="sigCross">—</b></div>
+          <div><span>桥隧区段</span><b id="sigZone">—</b></div>
+          <div><span>天气限速</span><b id="sigWeather">正常</b></div>
+          <div><span>行车间隔</span><b id="sigHeadway">300 s</b></div>
+          <div><span>沿线气温</span><b id="sigTemp">—</b></div>
+        </div>
+      </section>
+      <div class="panel-head"><span id="mapTitle">全线线路图</span><small>LINE MAP</small><button
+        type="button" class="metro-follow" id="metroFollow" hidden
+        title="回到当前站（恢复自动跟随）">⟳</button></div>
+      <!-- 地铁式线路显示屏：全部车站 + 已运行距离 -->
+      <div class="metro" id="metro">
+        <div class="metro-head">
+          <span class="metro-run"><i>已运行</i><b id="metroDist">0.0</b><u>km</u></span>
+          <span class="metro-total"><i>全长</i><b id="metroTotal">0</b><u>km</u></span>
+          <span class="metro-pct" id="metroPct">0%</span>
+        </div>
+        <div class="metro-list" id="metroList"></div>
+      </div>
+      <div class="map-hint"><b class="lg-stop">黄</b>=停 <b class="lg-pass">白</b>=过 · ⟳ 跟随</div>
+      <div class="seg-block">
+        <div class="seg-row"><span>当前区段</span><b id="segName">京郑段</b></div>
+        <div class="seg-row"><span>沿线地貌</span><b id="biomeName">华北平原</b></div>
+        <div class="seg-row"><span>线路接口</span><b id="junctionInfo">—</b></div>
+        <div class="seg-note" id="specInfo">K0.0 · CTCS-3 · CRTSⅡ 型板式无砟轨道</div>
+      </div>
+      <div class="cam-status">
+        <div class="panel-head"><span>当前画面</span><small>3 VIEWS</small></div>
+        <div><span>主视角</span><b id="mainCamLabel">默认车外</b></div>
+        <div><span>切换</span><b>数字键 1 / 2 / 3</b></div>
+        <div class="cam-note">弧形低控制台 · 拖拽 360° 环视与大幅俯仰</div>
+      </div>
+    </aside>
+
+    <!-- 三视角共用主画面；保留空层兼容 HUD 初始化 -->
+    <div id="pipLayer"></div>
+
+    <!-- ========== 球形悬浮窗（唯一交互面板 · 参照王者荣耀的圆形技能轮盘） ==========
+         四个径向按钮：上=加速牵引 / 右=定速巡航 / 下=紧急制动 / 左=暂停
+         中心球显示车速，环带显示牵引/制动进度。
+         其余功能全部在「发车前设置」里配置，发车后不可更改。 -->
+    <div class="orb" id="orb">
+      <div class="orb-ring" id="orbRing"></div>
+      <div class="orb-core">
+        <div class="orb-speed"><b id="orbSpeed">0</b><small>km/h</small></div>
+        <div class="orb-state" id="orbState">待发车</div>
+      </div>
+      <button class="orb-btn orb-up"    id="orbAccel"  aria-label="加速牵引（按住持续加速）"><b>▲</b><span>加速</span></button>
+      <button class="orb-btn orb-right" id="orbCruise" aria-label="定速巡航"><b>≡</b><span>定速</span></button>
+      <button class="orb-btn orb-down"  id="orbBrake"  aria-label="紧急制动"><b>!</b><span>制动</span></button>
+      <button class="orb-btn orb-left"  id="orbPause"  aria-label="暂停 / 继续"><b>❚❚</b><span>暂停</span></button>
+    </div>
+
+    <!-- 底部：视角 / 统一控制（发车后折叠为一条细边，仅保留视角切换） -->
+    <div class="dock" id="dock">
+      <div class="view-section">
+        <div class="section-label">视角 / CAMERA <span>1–3</span></div>
+        <div class="view-tabs" id="viewTabs"></div>
+      </div>
+      <div class="control-section">
+        <div class="control-row">
+          <button id="startBtn" class="primary">▶ 发车</button>
+          <button id="ebBtn" class="danger">紧急制动</button>
+          <button id="pauseBtn" class="ghost">❚❚ 暂停</button>
+          <button id="resetBtn" class="ghost">复位</button>
+          <div class="slider-box"><label>牵引 <b id="throttleLabel">0</b></label><input type="range" id="throttle" min="0" max="100" value="0"></div>
+          <div class="slider-box"><label>制动 <b id="brakeLabel">0</b></label><input type="range" id="brake" min="0" max="100" value="0"></div>
+        </div>
+        <div class="option-row">
+          <button id="settingsBtn" class="toggle">发车前设置</button>
+          <button id="helpBtn" class="toggle">帮助 ?</button>
+          <button id="fullBtn" class="toggle">全屏</button>
+        </div>
+        <div class="hint">W / ↑ 牵引　S / ↓ 制动　A / D 环视　空格 紧急制动　G 定速巡航　P 暂停　R 复位　V 切视角　1–3 机位　J 跳下一站　? 帮助　鼠标拖拽环视</div>
+      </div>
+    </div>
+
+    <div class="corner-label" id="cornerLabel">CAM 00 · POSTER VIEW</div>
+  </div>
+
+  <!-- 手机端：顶部紧凑状态条 -->
+  <div id="mobileBar" class="mobile-bar">
+    <div class="mb-speed"><b id="mbSpeed">0</b><small>km/h</small></div>
+    <div class="mb-mid">
+      <div class="mb-line"><b id="mbService">标杆 · CR400AF</b><span id="mbState">待发车</span></div>
+      <div class="mb-line dim">下一站 <b id="mbNext">涿州东</b> · 限速 <b id="mbLimit">350</b> · <b id="mbWx">晴</b></div>
+    </div>
+    <div class="mb-right">
+      <span class="mb-sig" id="mbSignal" data-l="L5">L5</span>
+      <span class="mb-vio" id="mbVio">0/10</span>
+    </div>
+  </div>
+
+  <!-- 手机端：左侧独立暂停键（横竖屏都在左手位置，不与圆盘抢地方） -->
+  <button id="pausePad" class="pause-pad" aria-label="暂停 / 继续">
+    <span class="pp-icon">❚❚</span>
+    <span class="pp-text">暂停</span>
+  </button>
+
+  <!-- 手机端：手势驾驶主控圆盘（按住加速 / 单击定速 / 双击紧急制动） -->
+  <div id="drivePad" class="drive-pad" data-mode="idle">
+    <button id="padBtn" class="pad-btn" data-mode="idle" aria-label="按住持续加速，单击定速巡航，双击紧急制动">
+      <svg class="pad-ring" viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="pad-track" cx="50" cy="50" r="44"></circle>
+        <circle class="pad-progress" id="padProgress" cx="50" cy="50" r="44"></circle>
+      </svg>
+      <span class="pad-core"><b class="pad-icon" id="padIcon">▶</b><i class="pad-hold" id="padHold">按住</i></span>
+    </button>
+    <div class="pad-label"><b id="padTitle">按住加速</b><span id="padSub">单击定速 · 双击制动</span></div>
+    <div class="pad-extra">
+      <button id="padPanel" class="pad-mini" title="展开设置面板">面板</button>
+      <button id="padReset" class="pad-mini" title="复位到起点">复位</button>
+    </div>
+  </div>
+
+  <!-- 限速引导预警（前 5 秒强制弹窗） -->
+  <div id="alertBox" class="alert-box">
+    <div class="alert-icon">!</div>
+    <div class="alert-body"><b id="alertTitle">前方限速</b><span id="alertSub"></span></div>
+    <div class="alert-count" id="alertCount">5</div>
+  </div>
+
+  <!-- 行车事故 / 游戏结束 -->
+  <div id="gameOver" class="gameover hidden">
+    <div class="go-card">
+      <div class="go-tag">SIMULATION TERMINATED</div>
+      <h2>行车事故 · 仿真结束</h2>
+      <p id="goReason">累计违规超过 3 次，行车许可已收回。</p>
+      <div class="go-log" id="goLog"></div>
+      <button id="goRestart" class="primary">↺ 重新值乘</button>
+    </div>
+  </div>
+
+  <!-- 到站 / 事件播报 -->
+  <div id="banner"><div class="banner-inner"><b id="bannerText"></b><span id="bannerSub"></span></div></div>
+
+  <!-- 沿途讲解旁白条：不打断驾驶，可读可跳过；和到站播报分两条轨道，互不挤占 -->
+  <div id="narration" class="narration" aria-live="polite">
+    <div class="narr-progress"><i id="narrFill"></i></div>
+    <div class="narr-main">
+      <div class="narr-title" id="narrTitle"></div>
+      <div class="narr-text" id="narrText"></div>
+    </div>
+    <button type="button" id="narrSkip" class="narr-skip" aria-label="跳过本条讲解">×</button>
+  </div>
+
+  <!-- 蓝本对照浮层 -->
+  <div id="refPanel" class="float-panel hidden">
+    <div class="ref-head"><span>车身蓝本对照 · 参考照片</span><button id="refClose">×</button></div>
+    <div class="ref-tabs">
+      <button data-src="reference/蓝本原图.jpg" class="on">站台蓝本</button>
+      <button data-src="reference/衡山_晴日站台.jpg">衡山 · 晴日</button>
+      <button data-src="reference/衡山_暮色站台.jpg">衡山 · 暮色</button>
+    </div>
+    <img id="refImg" alt="复兴号车头参考" loading="lazy">
+    <div class="ref-foot">透明度 <input type="range" id="refOpacity" min="20" max="100" value="92"></div>
+  </div>
+
+  <!-- 帮助 / 扩展说明 -->
+  <div id="helpPanel" class="float-panel help-panel hidden">
+    <div class="ref-head"><span>操作说明 · 架构与扩展</span><button id="helpClose">×</button></div>
+    <div class="help-body">
+      <h3>手机手势驾驶</h3>
+      <p>手机 / 平板直接双击打开单文件版即可：右下角主控圆盘与 3D 画面都支持同一套手势——
+      <b>按住 = 持续加速</b>（按住多久就加多久，松手后牵引保持）；
+      <b>单击 = 维持原速巡航</b>（把当前速度锁成定速值，列车自动加减牵引保持）；
+      <b>双击 = 紧急制动</b>（最大制动，<b>再单击可在任意速度定速</b>，不必停到 0）；
+      <b>手指拖动 = 环视</b>（拖动超过 14 px 不算点击也不触发加速）。
+      <b>暂停键单独放在屏幕左侧</b>，横屏 / 竖屏都在左手位置，与右侧牵引圆盘分开，不会误触。
+      圆盘外圈的进度环实时显示当前牵引百分比，圆盘上方写明「按住 / 单击 / 双击分别做什么」，
+      触发时会有轻微震动。顶部状态条给速度 / 车次 / 下一站 / 限速 / 信号 / 违规；
+      点「面板」展开车次、车型、视角与全部设置，点「复位」回起点。
+      发车后自动进入沉浸全屏，圆盘静置 10 秒会淡下去，触碰即恢复。
+      全片只有一种运行速度（常速 ×12），不再提供倍速选项，避免出现不真实的观感。</p>
+      <h3>统一键位</h3>
+      <div class="key-grid">
+        <span><kbd>W</kbd> / <kbd>↑</kbd> 牵引加速（按住）</span><span><kbd>S</kbd> / <kbd>↓</kbd> 常用制动（按住）</span>
+        <span><kbd>A</kbd> / <kbd>D</kbd> 驾驶室左右环视</span><span><kbd>←</kbd> / <kbd>→</kbd> 左右环视</span>
+        <span><kbd>空格</kbd> 紧急制动</span><span><kbd>G</kbd> 定速巡航 · <kbd>P</kbd> 暂停 · <kbd>R</kbd> 复位</span>
+        <span><kbd>V</kbd> 循环视角 · <kbd>1–3</kbd> 直接切换机位</span><span><kbd>J</kbd> 跳下一站 · 点击线路图跳任意站</span>
+        <span><kbd>N</kbd> 晴日 / 暮色 / 夜间</span><span>全片常速运行（×12），无倍速档</span>
+        <span><kbd>B</kbd> 蓝本对照（设置打开时）</span><span><kbd>H</kbd> 隐藏 HUD · <kbd>F</kbd> 全屏 · <kbd>?</kbd> 帮助</span>
+        <span><kbd>C</kbd> 沉浸模式 · <kbd>Esc</kbd> 退出沉浸</span><span>鼠标拖拽：环视（驾驶室内幅度更大）</span>
+        <span>车前检查：逐项点击 8 张确认卡</span><span>发车后自动进入沉浸：面板隐藏，鼠标移动呼出浮动条</span>
+      </div>
+      <h3>径路、车次与车前检查</h3>
+      <p>发车任务必须依次完成：先在第一步选择<b>始发站、终到站</b>，可再添加最多 5 个指定停车站；
+      点击<b>「确定径路」</b>后，程序载入完整本地路网，以各站间实际里程求最短路径。有指定停车站时，
+      按选择顺序逐段求最短路径并拼成完整交路。更改任何站点都会使已确定径路失效。
+      如果所选车站没有直达车，但同城另一车站有真实车次，程序会明确提示并采用同城站，例如“北京→上海虹桥”改用“北京南→上海虹桥”。</p>
+      <p>第二步选择<b>标杆 / 小标杆 / 各站停车</b>与<b>出发时段</b>（早间 05–10、日间 10–14、午后 14–18、晚间 18–05），
+      程序从 2026-12-15 本地 12306 全量逐站时刻库自动匹配真实车次。候选必须按顺序办理本次径路和全部必经站，
+      上车站开点必须落在所选时段；没有合格车次时明确提示，不改写真实停站或车次号。</p>
+      <p>主要车站配置了对应动车运用所：列车先以 <b>0G / 0D 车次</b>在动车所待发，司机在第一人称驾驶室
+      逐项点击完成 8 项车前检查；未完成时牵引锁闭。检查完毕后出库，到始发站对标停车并开门上客。
+      小站及未配置动车所的车站直接在始发司机室检查、上客。</p>
+      <h3>对标停车、乘降与回库</h3>
+      <p>所有本次任务办客站均进入自动对标流程：距目标 <b>9 km</b> 起按
+      <code>v² = 2as</code> 计算制动曲线，进入站场时沿与道岔相同的横移曲线进入目标股道，
+      停稳后自动开门上下客，乘降倒计时结束才允许发车。</p>
+      <p>终到站正常对标并完成乘降；若终到城市配置动车所，车次自动改为对应的 <b>0Gxxx / 0Dxxx</b>，
+      点击「回库」后沿回库联络线驶入动车所，停妥即完成本次值乘，回库过程中客室车门保持关闭。</p>
+      <h3>三个视角与驾驶室</h3>
+      <p>仅保留<b>默认车外、驾驶室、俯视</b>三个视角，数字键 <kbd>1</kbd>、<kbd>2</kbd>、<kbd>3</kbd>
+      直接切换，<kbd>V</kbd> 循环切换。驾驶室为下视弧形低控制台、三块显示屏与无遮挡全景视野，
+      鼠标拖动可进行水平 360° 与大幅度俯仰环视；跨线联络线使用带桥面、护栏、桥墩、轨道与接触网的三维高架桥。</p>
+      <h3>邻线车辆与踩车</h3>
+      <p>对向车不再是清一色和谐号：<b>复兴号与和谐号交替</b>出现，一次会车一换，
+      且只在两车都离得远时切换，不会当着你的面变形。</p>
+      <p><b>踩车</b>：你担当小标杆或慢车，在本站停稳做乘降时，邻线会有一列 300 km/h 级别的车
+      直接从正线跨站通过——横幅会写明「复兴号 / 和谐号 从正线跨站通过 · 通过车不办客」。
+      同一站只安排一次。标杆车不会被踩（真实里也是标杆优先放行）。</p>
+      <h3>车型规则（只有一条）</h3>
+      <p><b>快车可以跑任何线路，慢车不能上比它更快的线路。</b>
+      判据只有一个：车型最高运营速度 ≥ 本径路最高允许速度。
+      350 档复兴号上任何线都行（实际按线路 ATP 压着跑）；250 档只能上 250 及以下的线路，
+      点开车型下拉时不准入的会置灰并写明原因。原来的「按线路分配车型」「区域白名单」
+      「动卧指定线别」「CRH2C 区间限行」全部取消。</p>
+      <h3>站台规模</h3>
+      <p>站台与股道按真实站场数据铺：郑州东 16 台 32 线、西安北 18 台 34 线、广州南 15 台 28 线、
+      中间站多为 2 台 4 线。站台数量、到发线数量、站场宽度、雨棚片数、站房位置都由数据决定，
+      不再是「所有站一个样」。</p>
+      <h3>画质</h3>
+      <p>三档：<b>极致</b>（DPR 2.0、2048 阴影、景物 ×1.5）、
+      <b>高</b>（DPR 1.35、1536 阴影，移动端默认）、<b>流畅</b>（DPR 1.0、关阴影、关色调映射）。
+      帧率持续偏低时会自动降档并提示；渲染分辨率按帧预算平滑调节，不再每半秒抖动一次。</p>
+    </div>
+  </div>
+
+  <!-- ========== 发车前设置 ==========
+       严格按「径路 → 车次」分步确认，再进入第一人称车前检查。
+       环境、画质、车型、三视角与对向来车也在这里配置。 -->
+  <div id="setupPanel" class="setup-panel">
+    <div class="setup-card">
+      <div class="setup-head">
+        <div class="setup-title">
+          <b>发车前设置</b>
+          <small>PRE-DEPARTURE SETUP · 确认发车后不可更改</small>
+        </div>
+        <button id="setupClose" class="setup-x" aria-label="关闭">×</button>
+      </div>
+
+      <div class="setup-body">
+        <section class="setup-sec route-step" id="routeStep">
+          <h4><span class="step-no">01</span> 确定运行径路</h4>
+          <div class="setup-row">
+            <label>始发站</label>
+            <div class="od-pick" id="fromPick">
+              <input id="fromInput" class="line-select od-input" type="text" autocomplete="off"
+                     spellcheck="false" placeholder="搜索站名，如 北京西" aria-label="搜索始发站">
+              <input id="fromValue" type="hidden" value="">
+              <button type="button" class="od-clear" id="fromClear" aria-label="清空">×</button>
+              <div class="od-menu" id="fromMenu" hidden></div>
+            </div>
+          </div>
+          <div class="setup-row">
+            <label>终到站</label>
+            <div class="od-pick" id="toPick">
+              <input id="toInput" class="line-select od-input" type="text" autocomplete="off"
+                     spellcheck="false" placeholder="搜索站名，如 郑州东" aria-label="搜索终到站">
+              <input id="toValue" type="hidden" value="">
+              <button type="button" class="od-clear" id="toClear" aria-label="清空">×</button>
+              <div class="od-menu" id="toMenu" hidden></div>
+            </div>
+          </div>
+          <div class="stop-editor">
+            <div class="stop-editor-head"><label>指定停车站</label><span id="stopCount">0 / 5</span></div>
+            <div id="viaStops" class="via-stops"></div>
+            <div class="stop-add"><select id="viaSelect" class="line-select" aria-label="添加必经停车站"><option value="">选择沿途停车站…</option></select><button type="button" id="addStop">＋ 添加</button></div>
+          </div>
+          <div class="setup-route" id="routePreview">先选择始发、终到与最多 5 个停车站，再点击“确定径路”。</div>
+          <button type="button" id="routeConfirm" class="route-confirm">确定径路 · 计算最短路径</button>
+          <div class="setup-hint" id="setupHint">完整本地路网参与计算，以实际里程最短为准；径路确定前不能进入车次选择。更改任何站点后必须重新计算。</div>
+        </section>
+
+        <section class="setup-sec service-step locked" id="serviceStep">
+          <h4><span class="step-no">02</span> 匹配本次车次</h4>
+          <div class="setup-row">
+            <label>车次类型</label>
+            <div class="setup-seg tier-seg" id="tierSeg">
+              <button type="button" data-tier="express" class="on">标杆</button>
+              <button type="button" data-tier="semi">小标杆</button>
+              <button type="button" data-tier="local">各站停车</button>
+            </div>
+          </div>
+          <div class="setup-row">
+            <label>出发时段</label>
+            <div class="setup-seg tier-seg slot-seg" id="departSeg">
+              <button type="button" data-slot="morning" class="on">早间 05–10</button>
+              <button type="button" data-slot="midday">日间 10–14</button>
+              <button type="button" data-slot="afternoon">午后 14–18</button>
+              <button type="button" data-slot="evening">晚间 18–05</button>
+            </div>
+          </div>
+          <div class="service-ticket" id="serviceTicket"><small>AUTO MATCH · LOCAL 12306 2026-12-15</small><b id="matchedService">等待确定径路</b><span id="matchedStops">第二步按车次类型与出发时段从 12306 时刻库自动匹配</span></div>
+          <div class="setup-row" id="servicePickRow">
+            <label>匹配车次</label>
+            <select id="serviceSelect" class="line-select" aria-label="选择匹配车次"></select>
+          </div>
+          <div class="setup-hint" id="dbCoverage">12306 全量时刻库加载中…</div>
+          <div class="setup-row">
+            <label>车型</label>
+            <select id="trainSelect" class="line-select" aria-label="选择车型"></select>
+          </div>
+        </section>
+
+        <section class="setup-sec">
+          <h4>环境</h4>
+          <div class="setup-row">
+            <label>环境光照</label>
+            <div class="setup-seg" id="timeSeg">
+              <button data-time="day" class="on">晴日</button>
+              <button data-time="dusk">暮色</button>
+              <button data-time="night">夜间</button>
+            </div>
+          </div>
+          <div class="setup-row">
+            <label>天气</label>
+            <select id="weatherSelect" class="line-select" aria-label="选择天气"></select>
+          </div>
+          <div class="setup-row">
+            <label>环境雾化</label>
+            <div class="setup-slider">
+              <input type="range" id="fog" min="0" max="100" value="34">
+              <b id="fogLabel">34%</b>
+            </div>
+          </div>
+        </section>
+
+        <section class="setup-sec">
+          <h4>画面</h4>
+          <div class="setup-row">
+            <label>画质</label>
+            <div class="setup-seg" id="qualitySeg">
+              <button data-quality="ultra">极致</button>
+              <button data-quality="high" class="on">高</button>
+              <button data-quality="low">流畅</button>
+            </div>
+          </div>
+          <div class="setup-row">
+            <label>初始机位</label>
+            <select id="viewSelect" class="line-select" aria-label="选择机位"></select>
+          </div>
+          <div class="setup-row">
+            <label>对向来车</label>
+            <div class="setup-seg" id="oppositeSeg">
+              <button data-opposite="on" class="on">开</button>
+              <button data-opposite="off">关</button>
+            </div>
+          </div>
+          <div class="setup-row">
+            <label>蓝本对照</label>
+            <div class="setup-seg" id="refSeg">
+              <button data-ref="on">开</button>
+              <button data-ref="off" class="on">关</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="setup-foot">
+        <div class="setup-note" id="setupNote">发车后仅可用球形悬浮窗操作：加速 / 定速 / 制动 / 暂停。</div>
+        <button id="setupGo" class="primary big">确认发车 ▶</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="inspectionPanel" class="inspection-panel hidden">
+    <div class="inspection-card">
+      <div class="inspection-head"><div><small>DRIVER CAB · PRE-DEPARTURE</small><h2>司机车前检查</h2><p id="inspectionLocation">动车运用所 · 出库端司机室</p></div><b id="inspectionTrain">0G · 待检</b></div>
+      <div class="inspection-meter"><span>逐项点击车载设备与确认卡，完成后方可牵引</span><b id="inspectionProgress">0 / 8</b><i><em id="inspectionBar"></em></i></div>
+      <div id="inspectionList" class="inspection-list"></div>
+      <div class="inspection-foot"><span>第一人称驾驶室 · 检查期间牵引联锁</span><button type="button" id="inspectionDone" class="primary" disabled>检查完毕 · 申请出库 / 发车</button></div>
+    </div>
+  </div>
+  <div id="loading"><div class="loading-inner"><div class="loading-mark">CR</div><div>正在装载全线 3D 场景…</div></div></div>
+  <div id="fatal" class="hidden"></div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/core/util.js"></script>
+<script src="js/core/lines.js"></script>
+<!-- 线路数据按需加载：运行时由 js/core/loader.js 按 URL 的 ?line= 注入对应数据文件，
+     避免每次访问都下载全部 14 条线路（约 420KB）。单文件版由打包器内联全部线路。 -->
+<script src="js/core/loader.js"></script>
+<script src="js/core/fleet.js"></script>
+<script src="js/data/fleet_ext.js"></script>
+<script src="js/data/station_index.js"></script>
+<script src="js/data/station_pack.js"></script>
+<script src="js/data/station_yards.js"></script>
+<script src="js/data/depots.js"></script>
+<!-- 沿途讲解：引擎 + 数据包（一条线一个数据文件 js/data/guide_<线路id>.js，
+     由 loader.js 随线路数据一起懒加载；单文件版由打包器全部内联） -->
+<script src="js/core/guide.js"></script>
+<script src="js/core/hub.js"></script>
+<script src="js/core/journey.js"></script>
+<script src="js/core/track_geometry.js"></script>
+<script src="js/core/train.js"></script>
+<script src="js/core/world.js"></script>
+<script src="js/core/sim.js"></script>
+<script src="js/core/operations.js"></script>
+<script src="js/core/hud.js"></script>
+<script src="js/core/input.js"></script>
+<script src="js/core/touch.js"></script>
+<script src="js/core/app.js"></script>
+</body>
+</html>
